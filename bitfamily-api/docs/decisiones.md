@@ -2,13 +2,19 @@
 ## Semana 13 los avisos en tiempo real
 
 ### D1 Por qué WebSocket y no SSE ni sondeo
-En `bitfamily-api` avisamos cuando cambia el estado de una `Tarea` (`estado_cambiado`), en un flujo principalmente desde el servidor hacia el cliente conectado. El sondeo (`polling`) no basta porque obliga a consultar periódicamente y retrasa el aviso según el intervalo configurado; SSE (`Server-Sent Events`) es unidireccional y depende de `EventSource` del navegador, mientras que WebSocket (`github.com/coder/websocket`) funciona de forma bidireccional y tiene soporte estándar en clientes web, móviles o de escritorio. Lo que nos cuesta el WebSocket es mantener conexiones abiertas en memoria, sincronizar el mapa de canales con `sync.Mutex` y validar token y origen en el *handshake*.
+En `bitfamily-api` avisamos cuando cambia el estado de una `Tarea` (`tipo: "estado_cambiado"`) y al crear una tarea (`tipo: "tarea_nueva"`), en un flujo principalmente desde el servidor hacia los clientes conectados. El sondeo (`polling`) no basta porque obliga a consultar cada cierto intervalo y retrasa el aviso según el tiempo de espera configurado; SSE (`Server-Sent Events`) es unidireccional y depende de `EventSource` del navegador, mientras que WebSocket (`github.com/coder/websocket`) funciona de forma bidireccional y tiene soporte estándar en clientes web, de escritorio o móviles. Lo que nos cuesta el WebSocket es mantener conexiones abiertas en memoria, sincronizar las suscripciones con `sync.Mutex` en `Avisos` (`internal/transporte/avisos.go`) y validar token y origen en el *handshake*.
 
 ### D2 Quién recibe cada aviso
-La llave del mapa `canales` en `Avisos` (`internal/transporte/avisos.go`) es el identificador/dueño (`string`) de quien le corresponde el aviso, y el dueño del registro sale del campo `Dueno` de `tareas.Tarea` (tomado del token/sesión al crear y no del cuerpo). Para que coincidan, tanto al registrar el canal en `Conectar` como al llamar `s.avisos.Enviar(res.Dueno, ...)` en `internal/tareas/servicio.go` (después de `s.repo.Guardar(&res)`), se usa el mismo valor de dueño. Si una conexión está lenta, el `select` con `default` en `Enviar` descarta ese aviso puntual para no bloquear al resto de suscriptores; si hubiera dos copias de la API, cada instancia tendría su propio mapa en memoria y los avisos no cruzarían entre instancias sin un bus/broker compartido.
+En `Avisos` (`internal/transporte/avisos.go`), cada suscripción (`suscripcionWS`) guarda el `usuario` (`"ana"`, `"eva"`, `"luis"`) y su `rol`, y el dueño de la entidad `tareas.Tarea` (`internal/tareas/modelos.go`) sale del campo `Dueno` asignado desde el token/sesión al crear en `POST /tareas` (`internal/transporte/tareas.go`), no quemado como constante en `tareas.Servicio.Crear` (`internal/tareas/servicio.go`). Para que coincidan, al conectar a `/ws` se resuelve la misma identidad del token que al crear el registro, y `CambiarEstado` llama a `s.avisos.Enviar(t.Dueno, ...)` después de `s.repo.Guardar(&t)` para notificar solo al dueño (`t.Dueno`). Si una conexión está lenta, el `select` con `default` en `Enviar` descarta ese aviso puntual sin bloquear al resto; si hubiera dos copias de la API, cada instancia tendría su propio slice de suscripciones en memoria y los avisos no cruzarían entre réplicas sin un broker compartido.
 
 ### D3 El token en la dirección
-La ruta `GET /ws` va fuera del guardia de cabecera `Authorization` porque el API WebSocket estándar del navegador no permite enviar cabeceras arbitrarias de autenticación al abrir el socket, y el token viaja en la query (`?token=...`). Revisamos el token antes de `websocket.Accept` para responder `401` con `respuesta.Error` sin abrir el socket si falta o es inválido, y luego `Accept` valida `OriginPatterns` con `origenFront` (`http://localhost:5173`) para devolver `403` si el origen no coincide. El origen sigue siendo necesario aunque haya token para prevenir conexiones *cross-site* desde orígenes no autorizados. En `docs/taller13/logs_avisos.txt` el token queda registrado en la URL de la petición `GET /ws?token=...` (por lo que se reemplaza por `token=BORRADO` antes del commit), y si un token venciera mientras la conexión ya está abierta, el socket ya aceptado no se corta automáticamente hasta que se cierre o se revalide en una nueva conexión.
+La ruta `GET /ws` se registra directamente en `main.go` fuera de guardias de cabecera `Authorization` porque el navegador no permite enviar cabeceras arbitrarias al iniciar el *handshake* WebSocket, pasando el token en la query (`?token=...`). Validamos el token con `resolverIdentidadToken` antes de `websocket.Accept` para responder `401` con `respuesta.Error` si falta o no es válido, y luego `Accept` comprueba `OriginPatterns` contra `origenFront` (`http://localhost:5173`) para responder `403` si el origen no está permitido. El origen sigue siendo necesario aunque exista token para impedir conexiones *cross-site* desde orígenes no autorizados. En `docs/taller13/logs_avisos.txt` el token queda registrado en la URL de `GET /ws?token=...` (por lo que se reemplaza por `token=BORRADO` antes del commit), y si un token caducara mientras la conexión ya está abierta, el socket ya aceptado no se cierra solo hasta desconectarse o abrir una nueva conexión.
+
+## Semana 13 reto: lo nuevo, al negocio
+
+### D4 Cómo sabe a quién avisar
+El rol de cada conexión sale de `resolverIdentidadToken` en `internal/transporte/avisos.go` al abrir `/ws` (`"admin"` para `token-luis`, `"usuario"` para `token-ana` y `token-eva`). La decisión de qué rol se entera al crear una tarea (`tipo: "tarea_nueva"`) se toma en `Avisos.Enviar` (`internal/transporte/avisos.go`), mientras que `tareas.Servicio.Crear` (`internal/tareas/servicio.go`) solo emite el aviso de dominio tras guardar y no conoce WebSocket ni roles de negocio; así se mantiene la separación de capas y el servicio sigue siendo reutilizable y testeable sin transporte. Si a un usuario le cambiaran el rol mientras ya tiene el socket abierto, su suscripción conservaría el `rol` capturado al conectarse hasta que cierre y vuelva a abrir la conexión WebSocket.
+
 ## Semana 12 la seguridad de la API
 
 ### D1 Lo que encontramos y cerramos
@@ -22,25 +28,25 @@ Se configuró el rate limit por IP con `httprate` (tope de 5 peticiones por vent
 
 ### D4 Detrás de un proxy
 `middleware.ClientIPFromRemoteAddr` obtiene la IP desde `r.RemoteAddr` (la dirección remota de la conexión TCP directa) y la almacena en el contexto. Si la API queda detrás de un proxy inverso o balanceador de carga sin una configuración adecuada de confianza, `r.RemoteAddr` corresponderá a la IP del proxy y no a la de cada cliente real, haciendo que todos compartan el mismo contador y se bloqueen entre sí. Aun así, no debe confiarse ciegamente en `X-Forwarded-For` porque cualquier cliente puede falsificar esa cabecera para saltarse el límite; solo debe consultarse si el servidor verifica explícitamente que la petición proviene de un proxy de confianza.
+
 ## Semana 8: Estructura en Capas
 
 Para cumplir con los principios de responsabilidad única y separación de conceptos en nuestra API, hemos organizado el código de la entidad principal (`tareas`) en las siguientes capas dentro del directorio `internal/`:
 
 1. **Capa de Transporte (`internal/transporte/`)**:
-   - **Qué contiene**: Los manejadores HTTP (handlers), las rutas configuradas con Chi y la decodificación de payloads JSON.
-   - **Responsabilidad**: Atiende las peticiones HTTP y devuelve las respuestas correspondientes. **No contiene lógica de negocio ni consultas directas a la base de datos**.
+  - **Qué contiene**: Los manejadores HTTP (handlers), las rutas configuradas con Chi y la decodificación de payloads JSON.
+  - **Responsabilidad**: Atiende las peticiones HTTP y devuelve las respuestas correspondientes. **No contiene lógica de negocio ni consultas directas a la base de datos**.
 
 2. **Capa de Servicio (`internal/tareas/servicio.go`)**:
-   - **Qué contiene**: Las reglas de negocio, validaciones de transiciones de estados y lógica de aplicación.
-   - **Responsabilidad**: Orquesta las operaciones entre la capa de transporte y los repositorios. **No sabe nada de HTTP** (no maneja `http.ResponseWriter` ni códigos de estado directos).
+- **Qué contiene**: Las reglas de negocio, validaciones de transiciones de estados y lógica de aplicación.
+  - **Responsabilidad**: Orquesta las operaciones entre la capa de transporte y los repositorios. **No sabe nada de HTTP** (no maneja `http.ResponseWriter` ni códigos de estado directos).
 
 3. **Capa de Almacenamiento / Repositorio (`internal/almacen/`)**:
-   - **Qué contiene**: La implementación del acceso a datos combinando GORM y consultas optimizadas generadas por `sqlc` (`tareas_sqlc.go`).
-   - **Responsabilidad**: Ejecuta las consultas SQL contra la base de datos PostgreSQL. Es la única capa que interactúa directamente con la persistencia.
+- **Qué contiene**: La implementación del acceso a datos combinando GORM y consultas optimizadas generadas por `sqlc` (`tareas_sqlc.go`).
+  - **Responsabilidad**: Ejecuta las consultas SQL contra la base de datos PostgreSQL. Es la única capa que interactúa directamente con la persistencia.
 
 ### ¿Por qué elegimos esta estructura?
 Permite aislar completamente la base de datos de los controladores HTTP mediante la interfaz de repositorio. Si el día de mañana cambiamos de motor de base de datos o de framework HTTP, los cambios se limitan estrictamente a su capa correspondiente sin romper las reglas del negocio ni los controladores.
-
 
 semana 11
 ### D5 (Conexión)
@@ -57,6 +63,7 @@ El manejo de secretos y credenciales (como el usuario, la contraseña y la URL d
 
 ### D9 (Puertos)
 Se expuso el puerto `8090` para que la API sea accesible desde el sistema operativo anfitrión (permitiendo realizar las peticiones desde Bruno), y se mapeó el puerto `5433:5432` para la base de datos, evitando conflictos con instancias locales preexistentes de PostgreSQL.
+
 ## Semana 11 el contenedor
 
 ### D1 Qué entra en la imagen

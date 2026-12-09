@@ -97,14 +97,17 @@ func TestCambiarEstadoAvisaAlDueno(t *testing.T) {
 		t.Fatalf("error inesperado al cambiar estado: %v", err)
 	}
 
-	if len(av.enviados) != 1 {
-		t.Fatalf("se esperaba 1 aviso, llegaron %d", len(av.enviados))
+	if len(av.enviados) != 2 {
+		t.Fatalf("se esperaban 2 avisos (crear + cambiar estado), llegaron %d", len(av.enviados))
 	}
-	if av.enviados[0].quien != "ana" {
-		t.Fatalf("se esperaba aviso para 'ana', llegó para %q", av.enviados[0].quien)
+	if av.enviados[0].aviso.Tipo != "tarea_nueva" || av.enviados[0].aviso.ID != creada.ID {
+		t.Fatalf("primer aviso inesperado: %+v", av.enviados[0].aviso)
 	}
-	if av.enviados[0].aviso.Tipo != "estado_cambiado" || av.enviados[0].aviso.ID != creada.ID {
-		t.Fatalf("aviso inesperado: %+v", av.enviados[0].aviso)
+	if av.enviados[1].quien != "ana" {
+		t.Fatalf("se esperaba aviso de estado para 'ana', llegó para %q", av.enviados[1].quien)
+	}
+	if av.enviados[1].aviso.Tipo != "estado_cambiado" || av.enviados[1].aviso.ID != creada.ID {
+		t.Fatalf("segundo aviso inesperado: %+v", av.enviados[1].aviso)
 	}
 }
 
@@ -131,7 +134,7 @@ func TestTransicionInvalidaNoAvisa(t *testing.T) {
 	if !errors.Is(err, ErrTransicion) {
 		t.Fatalf("se esperaba ErrTransicion, se obtuvo: %v", err)
 	}
-	if len(av.enviados) != 0 {
-		t.Fatalf("no debían enviarse avisos, llegaron %d", len(av.enviados))
+	if len(av.enviados) != 1 {
+		t.Fatalf("solo debía quedar el aviso de creación (1), llegaron %d", len(av.enviados))
 	}
 }

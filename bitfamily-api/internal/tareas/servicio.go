@@ -19,7 +19,7 @@ func (s *Servicio) ListarCategorias() ([]Categoria, error) { return s.repo.Lista
 func (s *Servicio) Crear(t Tarea) (Tarea, error) {
 	t.Estado = "pendiente" // Fase 2: siempre se fija inicial
 	if t.Dueno == "" {
-		t.Dueno = "ana"
+		return t, fmt.Errorf("%w: el dueño es obligatorio", ErrInvalido)
 	}
 	if msj := validar(t); msj != "" {
 		return t, fmt.Errorf("%w: %s", ErrInvalido, msj)
@@ -33,8 +33,18 @@ func (s *Servicio) Crear(t Tarea) (Tarea, error) {
 		return t, fmt.Errorf("%w: la categoria no existe", ErrInvalido)
 	}
 
-	err = s.repo.Crear(&t)
-	return t, err
+	if err := s.repo.Crear(&t); err != nil {
+		return t, err
+	}
+
+	if s.avisos != nil {
+		s.avisos.Enviar(t.Dueno, Aviso{
+			Tipo:   "tarea_nueva",
+			ID:     t.ID,
+			Estado: t.Estado,
+		})
+	}
+	return t, nil
 }
 
 func (s *Servicio) Actualizar(id uint, cambios Tarea) (Tarea, error) {

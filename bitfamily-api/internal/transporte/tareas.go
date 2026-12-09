@@ -47,6 +47,18 @@ func leerID(r *http.Request) (uint, bool) {
 	return uint(n), true
 }
 
+func resolverUsuarioPeticion(r *http.Request) (string, bool) {
+	raw := r.URL.Query().Get("token")
+	if raw == "" {
+		raw = r.Header.Get("X-Token")
+	}
+	if raw == "" {
+		raw = r.Header.Get("X-Usuario")
+	}
+	usuario, _, ok := resolverIdentidadToken(raw)
+	return usuario, ok
+}
+
 func (m *Tareas) listar(w http.ResponseWriter, r *http.Request) {
 	lista, err := m.Servicio.Listar(r.URL.Query().Get("estado"))
 	if err != nil {
@@ -61,12 +73,19 @@ func (m *Tareas) listar(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Tareas) crear(w http.ResponseWriter, r *http.Request) {
+	dueno, ok := resolverUsuarioPeticion(r)
+	if !ok {
+		respuesta.Error(w, http.StatusUnauthorized, "sin sesión: falta el token o no es válido")
+		return
+	}
 	var p TareaPeticion
 	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 		respuesta.Error(w, http.StatusBadRequest, "JSON inválido")
 		return
 	}
-	creado, err := m.Servicio.Crear(p.aEntidad())
+	nueva := p.aEntidad()
+	nueva.Dueno = dueno
+	creado, err := m.Servicio.Crear(nueva)
 	if err != nil {
 		responderError(w, err)
 		return
