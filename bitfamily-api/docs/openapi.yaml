@@ -127,6 +127,50 @@ paths:
         '422':
           description: Transición de estado prohibida
 
+  /tareas/{id}/pagos/efectivo:
+    post:
+      summary: Iniciar pago en efectivo en el local (vence a las 2 horas)
+      operationId: pagarEfectivo
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Pago en efectivo iniciado (por_confirmar)
+        '404':
+          description: No encontrado
+        '409':
+          description: Conflicto con estado del registro o pago
+        '422':
+          description: Datos no válidos o ya pagado
+
+  /tareas/{id}/pagos/efectivo/confirmar:
+    post:
+      summary: Confirmar pago en efectivo sin comprobante (rol del negocio)
+      operationId: confirmarEfectivo
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Pago en efectivo confirmado
+        '401':
+          description: No autorizado
+        '403':
+          description: Prohibido (no es rol del negocio)
+        '409':
+          description: Pago anulado por cancelación del registro
+        '422':
+          description: Pago vencido o ya pagado
+
   # Endpoints marcados como (plan) según la rúbrica del Hito 2
   /recompensas:
     get:

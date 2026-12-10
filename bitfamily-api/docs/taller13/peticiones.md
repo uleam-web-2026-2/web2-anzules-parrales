@@ -14,9 +14,11 @@
 
 ## Evidencias generadas (puerto 8090)
 
-- `prueba_servicio.txt`: pruebas unitarias del servicio al cambiar estado (envía aviso al dueño en transición válida y no avisa en transición inválida).
-- `ws_sin_token.txt`: respuesta `401 Unauthorized` al conectar a `/ws` sin token.
-- `ws_otro_origen.txt`: respuesta `403 Forbidden` al conectar a `/ws` con un `Origin` distinto a `http://localhost:5173`.
-- `ws_permitido.txt`: respuesta `101 Switching Protocols` al conectar a `/ws` con token válido y origen `http://localhost:5173`.
-- `prueba_websocket.txt`: pruebas de conexión WebSocket (`401`, `403` y entrega filtrada por dueño).
-- `cliente_ws.html`: cliente WebSocket con reconexión automática, filtro por usuario/dueño y refresco de tareas.
+* `prueba_servicio.txt`: pruebas unitarias del servicio al cambiar el estado de una tarea (envía aviso al dueño en transición válida y no envía aviso ante transición inválida).
+* `ws_sin_token.txt`: respuesta `401 Unauthorized` al conectar a `/ws` sin token.
+* `ws_otro_origen.txt`: respuesta `403 Forbidden` al conectar a `/ws` con un `Origin` distinto al permitido.
+* `ws_permitido.txt`: respuesta `101 Switching Protocols` al conectar a `/ws` con token válido y origen permitido (`http://localhost:5173`).
+* `prueba_websocket.txt`: pruebas de conexión WebSocket (`401`, `403` y entrega de avisos filtrada desde el servidor).
+* `aviso_navegador.png`: captura con dos ventanas mostrando el aviso en tiempo real solo para el usuario correspondiente y sin recargar.
+* `logs_avisos.txt`: registro de peticiones y conexiones del servidor durante la prueba, con los tokens sanitizados (`token=BORRADO`).
+* `prueba_reto.txt`: salida de la prueba del reto (`go test ... -run Reto -v`) verificando el envío de avisos al crear un registro según el rol y sin exponerlo a otros usuarios.

@@ -12,79 +12,85 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
+type suscripcionWS struct {
+	usuario string
+	rol     string
+	canal   chan tareas.Aviso
+}
+
 type Avisos struct {
-	origen  string
-	mu      sync.Mutex
-	canales map[string][]chan tareas.Aviso
+	origen string
+	mu     sync.Mutex
+	subs   []*suscripcionWS
 }
 
 func NuevosAvisos(origen string) *Avisos {
 	return &Avisos{
-		origen:  origen,
-		canales: make(map[string][]chan tareas.Aviso),
+		origen: origen,
+		subs:   make([]*suscripcionWS, 0),
 	}
 }
 
-func (a *Avisos) Suscribir(quien string) chan tareas.Aviso {
-	ch := make(chan tareas.Aviso, 4)
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.canales[quien] = append(a.canales[quien], ch)
-	return ch
+func resolverIdentidadToken(token string) (usuario string, rol string, ok bool) {
+	switch strings.TrimSpace(token) {
+	case "token-ana":
+		return "ana", "usuario", true
+	case "token-eva":
+		return "eva", "usuario", true
+	case "token-luis":
+		return "luis", "admin", true
+	default:
+		return "", "", false
+	}
 }
 
-func (a *Avisos) Quitar(quien string, ch chan tareas.Aviso) {
+func (a *Avisos) Suscribir(quien, rol string) *suscripcionWS {
+	sub := &suscripcionWS{
+		usuario: quien,
+		rol:     rol,
+		canal:   make(chan tareas.Aviso, 4),
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	lista := a.canales[quien]
-	for i, c := range lista {
-		if c == ch {
-			a.canales[quien] = append(lista[:i], lista[i+1:]...)
-			close(c)
+	a.subs = append(a.subs, sub)
+	return sub
+}
+
+func (a *Avisos) Quitar(sub *suscripcionWS) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i, actual := range a.subs {
+		if actual == sub {
+			a.subs = append(a.subs[:i], a.subs[i+1:]...)
+			close(sub.canal)
 			break
 		}
-	}
-	if len(a.canales[quien]) == 0 {
-		delete(a.canales, quien)
 	}
 }
 
 func (a *Avisos) Enviar(quien string, av tareas.Aviso) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for _, c := range a.canales[quien] {
+
+	for _, sub := range a.subs {
+		debeRecibir := false
+		if av.Tipo == "tarea_nueva" {
+			debeRecibir = sub.rol == "admin" && sub.usuario != quien
+		} else {
+			debeRecibir = sub.usuario == quien
+		}
+		if !debeRecibir {
+			continue
+		}
 		select {
-		case c <- av:
+		case sub.canal <- av:
 		default: // conexión lenta: se pierde este aviso
 		}
 	}
 }
 
-// validarTokenWS resuelve el dueño asociado al token recibido en la query.
-// Si el token está vacío o es inválido, devuelve vacío y false (401 antes de Accept).
-func validarTokenWS(token string) (string, bool) {
-	token = strings.TrimSpace(token)
-	if token == "" || token == "invalido" {
-		return "", false
-	}
-	switch token {
-	case "token-ana":
-		return "ana", true
-	case "token-eva":
-		return "eva", true
-	case "token-luis":
-		return "luis", true
-	default:
-		// Permite también tokens con formato "usuario:secreto" (ej. "ana:123")
-		if partes := strings.SplitN(token, ":", 2); len(partes) == 2 && partes[0] != "" {
-			return partes[0], true
-		}
-		return "ana", true
-	}
-}
-
 func (a *Avisos) Conectar(w http.ResponseWriter, r *http.Request) {
-	quien, ok := validarTokenWS(r.URL.Query().Get("token"))
+	quien, rol, ok := resolverIdentidadToken(r.URL.Query().Get("token"))
 	if !ok {
 		respuesta.Error(w, http.StatusUnauthorized, "sin sesión: falta el token o no es válido")
 		return
@@ -98,15 +104,15 @@ func (a *Avisos) Conectar(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.CloseNow()
 
-	canal := a.Suscribir(quien)
-	defer a.Quitar(quien, canal)
+	sub := a.Suscribir(quien, rol)
+	defer a.Quitar(sub)
 
 	ctx := conn.CloseRead(context.Background())
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case av, ok := <-canal:
+		case av, ok := <-sub.canal:
 			if !ok {
 				return
 			}

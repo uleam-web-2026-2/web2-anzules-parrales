@@ -1,0 +1,4 @@
+﻿=== RUN   TestRetoAvisaSoloAAdminAlCrearTarea
+--- PASS: TestRetoAvisaSoloAAdminAlCrearTarea (0.30s)
+PASS
+ok  	bitfamily-api/internal/transporte	1.822s

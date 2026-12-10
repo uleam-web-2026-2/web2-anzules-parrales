@@ -25,12 +25,22 @@ func (m *Tareas) Rutas(r chi.Router) {
 	r.Put("/tareas/{id}", m.actualizar)
 	r.Patch("/tareas/{id}", m.cambiarEstado)
 	r.Delete("/tareas/{id}", m.borrar)
+	r.Post("/tareas/{id}/pagos/efectivo", m.pagarEfectivo)
+	r.Post("/tareas/{id}/pagos/efectivo/confirmar", m.confirmarEfectivo)
+	r.Post("/tareas/{id}/pagos/deuna", m.pagarDeUna)
+	r.Post("/tareas/{id}/pagos/deuna/confirmar", m.confirmarDeUna)
+	r.Post("/tareas/{id}/pagos/tarjeta", m.pagarTarjeta)
+	r.Get("/reportes/pagos", m.reportePagos)
 }
 
 func responderError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, tareas.ErrNoExiste):
 		respuesta.Error(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, tareas.ErrProhibido):
+		respuesta.Error(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, tareas.ErrConflicto):
+		respuesta.Error(w, http.StatusConflict, err.Error())
 	case errors.Is(err, tareas.ErrInvalido), errors.Is(err, tareas.ErrTransicion):
 		respuesta.Error(w, http.StatusUnprocessableEntity, err.Error())
 	default:
@@ -47,6 +57,30 @@ func leerID(r *http.Request) (uint, bool) {
 	return uint(n), true
 }
 
+func resolverUsuarioPeticion(r *http.Request) (string, bool) {
+	raw := r.URL.Query().Get("token")
+	if raw == "" {
+		raw = r.Header.Get("X-Token")
+	}
+	if raw == "" {
+		raw = r.Header.Get("X-Usuario")
+	}
+	usuario, _, ok := resolverIdentidadToken(raw)
+	return usuario, ok
+}
+
+func resolverRolPeticion(r *http.Request) (string, bool) {
+	raw := r.URL.Query().Get("token")
+	if raw == "" {
+		raw = r.Header.Get("X-Token")
+	}
+	if raw == "" {
+		raw = r.Header.Get("X-Usuario")
+	}
+	_, rol, ok := resolverIdentidadToken(raw)
+	return rol, ok
+}
+
 func (m *Tareas) listar(w http.ResponseWriter, r *http.Request) {
 	lista, err := m.Servicio.Listar(r.URL.Query().Get("estado"))
 	if err != nil {
@@ -61,12 +95,19 @@ func (m *Tareas) listar(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Tareas) crear(w http.ResponseWriter, r *http.Request) {
+	dueno, ok := resolverUsuarioPeticion(r)
+	if !ok {
+		respuesta.Error(w, http.StatusUnauthorized, "sin sesión: falta el token o no es válido")
+		return
+	}
 	var p TareaPeticion
 	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 		respuesta.Error(w, http.StatusBadRequest, "JSON inválido")
 		return
 	}
-	creado, err := m.Servicio.Crear(p.aEntidad())
+	nueva := p.aEntidad()
+	nueva.Dueno = dueno
+	creado, err := m.Servicio.Crear(nueva)
 	if err != nil {
 		responderError(w, err)
 		return
@@ -148,4 +189,100 @@ func (m *Tareas) listarCategorias(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respuesta.JSON(w, http.StatusOK, lista)
+}
+
+func (m *Tareas) pagarEfectivo(w http.ResponseWriter, r *http.Request) {
+	id, ok := leerID(r)
+	if !ok {
+		respuesta.Error(w, http.StatusBadRequest, "id inválido")
+		return
+	}
+	t, err := m.Servicio.PagarEfectivo(id)
+	if err != nil {
+		responderError(w, err)
+		return
+	}
+	respuesta.JSON(w, http.StatusOK, nuevaRespuesta(t))
+}
+
+func (m *Tareas) confirmarEfectivo(w http.ResponseWriter, r *http.Request) {
+	rol, ok := resolverRolPeticion(r)
+	if !ok {
+		respuesta.Error(w, http.StatusUnauthorized, "sin sesión: falta el token o no es válido")
+		return
+	}
+	id, ok := leerID(r)
+	if !ok {
+		respuesta.Error(w, http.StatusBadRequest, "id inválido")
+		return
+	}
+	t, err := m.Servicio.ConfirmarEfectivo(id, rol)
+	if err != nil {
+		responderError(w, err)
+		return
+	}
+	respuesta.JSON(w, http.StatusOK, nuevaRespuesta(t))
+}
+
+func (m *Tareas) pagarDeUna(w http.ResponseWriter, r *http.Request) {
+	id, ok := leerID(r)
+	if !ok {
+		respuesta.Error(w, http.StatusBadRequest, "id inválido")
+		return
+	}
+	t, err := m.Servicio.PagarDeUna(id)
+	if err != nil {
+		responderError(w, err)
+		return
+	}
+	respuesta.JSON(w, http.StatusOK, nuevaRespuesta(t))
+}
+
+func (m *Tareas) confirmarDeUna(w http.ResponseWriter, r *http.Request) {
+	rol, ok := resolverRolPeticion(r)
+	if !ok {
+		respuesta.Error(w, http.StatusUnauthorized, "sin sesión: falta el token o no es válido")
+		return
+	}
+	id, ok := leerID(r)
+	if !ok {
+		respuesta.Error(w, http.StatusBadRequest, "id inválido")
+		return
+	}
+	var body struct {
+		Comprobante string `json:"comprobante"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		respuesta.Error(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	t, err := m.Servicio.ConfirmarDeUna(id, rol, body.Comprobante)
+	if err != nil {
+		responderError(w, err)
+		return
+	}
+	respuesta.JSON(w, http.StatusOK, nuevaRespuesta(t))
+}
+
+func (m *Tareas) pagarTarjeta(w http.ResponseWriter, r *http.Request) {
+	id, ok := leerID(r)
+	if !ok {
+		respuesta.Error(w, http.StatusBadRequest, "id inválido")
+		return
+	}
+	t, err := m.Servicio.PagarTarjeta(id)
+	if err != nil {
+		responderError(w, err)
+		return
+	}
+	respuesta.JSON(w, http.StatusOK, nuevaRespuesta(t))
+}
+
+func (m *Tareas) reportePagos(w http.ResponseWriter, r *http.Request) {
+	rep, err := m.Servicio.ReporteMediosPago()
+	if err != nil {
+		responderError(w, err)
+		return
+	}
+	respuesta.JSON(w, http.StatusOK, rep)
 }
