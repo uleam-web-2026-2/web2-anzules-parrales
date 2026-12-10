@@ -4,15 +4,28 @@
 
 package filas
 
+import (
+	"database/sql"
+)
+
 type Categoria struct {
 	ID     int64
 	Nombre string
 }
 
 type Tarea struct {
-	ID          int64
-	CategoriaID int64
-	Descripcion string
-	Recompensa  int64
-	Estado      string
+	ID               int64
+	CategoriaID      int64
+	Dueno            string
+	Descripcion      string
+	Recompensa       int64
+	Estado           string
+	MedioPago        string
+	EstadoPago       string
+	ReferenciaPago   string
+	ComprobantePago  string
+	PagoCreadoEn     sql.NullTime
+	PagoVenceEn      sql.NullTime
+	PagoConfirmadoEn sql.NullTime
+	PagoAnuladoEn    sql.NullTime
 }
